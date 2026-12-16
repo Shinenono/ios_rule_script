@@ -2,8 +2,8 @@
 #!desc=首次绑定时启用本模块后直接打开微博任务中心，无须手动运行脚本。收到保存通知后关闭本模块。已有绑定不会自动覆盖。
 
 [Script]
-微博开始绑定 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.2,timeout=5,argument=arm
-微博绑定请求 = type=http-request,pattern=^https://m\.weibo\.cn/c/checkin/(?:getTask|ug/v2/signin/signin)/?(?:\?|$),script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.2,timeout=5,argument=bind-once
+微博开始绑定 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.3,timeout=5,argument=arm
+微博绑定请求 = type=http-request,pattern=^https://m\.weibo\.cn/c/checkin/(?:getTask|ug/v2/signin/signin)/?(?:\?|$),script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.3,timeout=5,argument=bind-once
 
 [MITM]
 hostname = %APPEND% m.weibo.cn

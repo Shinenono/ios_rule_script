@@ -71,7 +71,7 @@ const sim=()=>{
 test('模块语法、脚本路径和绑定范围',()=>{
  for(const src of [daily,binder]) {
    const defs=src.split('\n').filter(l=>l.includes('type='));
-   assert.ok(defs.length>=2);for(const line of defs)assert.equal(line.match(/script-path=([^,]+)/)[1], "https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.2");
+   assert.ok(defs.length>=2);for(const line of defs)assert.equal(line.match(/script-path=([^,]+)/)[1], "https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.3");
  }
  assert.ok(reg.test(req.url));assert.ok(reg.test(base+list));assert.ok(!reg.test(base+list+'Other'));
  assert.ok(!reg.test(base+'/login'));assert.ok(!reg.test('https://m.weibo.cn.evil.invalid'+list));
@@ -240,4 +240,40 @@ test('模糊签到结果及风控在面板显示，暂停后不再请求',async(
 test('面板执行遇到损坏存储会返回错误面板，完成回调只执行一次',async()=>{
  const x=sim();x.db.set(KEY,'not-json');await x.fire(panelRun,[],panelContext('button'));
  assert.equal(x.panels.at(-1).style,'error');assert.equal(x.urls.length,0);
+});
+
+test('诊断只保留固定任务名称和白名单状态，不泄露任务内隐私',async()=>{
+ const x=sim();await x.bind();
+ const row={name:secret,ename:secret,status:2,button:{text:secret,title:'已领取',url:secret},
+  progress:'1/1',action_id:123456789,uid:secret,cookie:secret,url:secret,description:secret};
+ await x.fire(run,[conf,signed,tasks(row,{name:'开启通知',button_text:'已领取'})]);
+ const report=x.state().diagnostic;
+ assert.match(report,/微博任务诊断 v1.0.3/);assert.match(report,/status=2/);
+ assert.match(report,/button.title=已领取/);assert.match(report,/progress=1\/1/);
+ assert.match(report,/开启通知 \| 识别为已领取/);assert.doesNotMatch(report,/SHOULD_NOT_SHOW|123456789|uid|cookie/);
+ assert.ok(x.out.includes(report));
+});
+test('单独诊断只读缓存，不联网、不弹通知、不修改存储',async()=>{
+ const x=sim();assert.equal(await x.fire('diagnose'),'');assert.match(x.out.at(-1),/尚无快照/);
+ await x.bind();await x.fire(run,[conf,signed,tasks(awarded)]);
+ const before=x.db.get(KEY),n=x.urls.length;x.move(3600);
+ assert.equal(await x.fire('diagnose'),'');assert.equal(x.urls.length,n);assert.equal(x.db.get(KEY),before);
+ assert.equal(x.out.at(-1),x.state().diagnostic);
+ assert.match(daily,/微博任务诊断 = type=generic,.*argument=diagnose/);
+});
+test('渔场签到不能用普通访问代替，未接入任务不产生额外请求',async()=>{
+ const x=sim();await x.bind();
+ const rows=['微博渔场签到','参与发博打卡','摸个鱼','添加任务桌面小组件'].map(name=>({
+  name,ename:'fishery_visit',status:0,scheme:'sinaweibo://pageinfo?containerid=230283'}));
+ const r=await x.fire(run,[conf,signed,tasks(...rows)]);
+ assert.deepEqual(x.urls,[config,endpoint,list]);assert.match(r,/其他任务动作未实现/);
+ assert.match(x.state().diagnostic,/微博渔场签到 \| 未识别到完成标记 \| 未执行任务动作/);
+});
+test('任务列表失效时替换旧诊断，未知数字不被新增诊断逻辑当作领奖依据',async()=>{
+ const x=sim();await x.bind();
+ await x.fire(run,[conf,signed,tasks({name:'关注',status:2,action_id:8})]);
+ assert.deepEqual(x.urls,[config,endpoint,list]);assert.match(x.state().diagnostic,/status=2/);
+ await x.fire(run,[conf,{ok:1,data:{unexpected:secret}}]);
+ assert.match(x.state().diagnostic,/本轮未识别到日常任务列表/);
+ assert.doesNotMatch(x.state().diagnostic,/status=2/);
 });

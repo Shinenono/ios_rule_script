@@ -1,4 +1,4 @@
-// 微博 · 每日签到与积分 | Surge iOS | 1.0.2
+// 微博 · 每日签到与积分 | Surge iOS | 1.0.3
 // 仅供本人已登录的单账号。配合微博签到模块使用，勿将 Cookie 写入文件。
 // 绑定时仅使用指定微博任务页的请求。定时执行只向 m.weibo.cn 发起 HTTPS 请求。
 // 登录资料与状态保存在 Surge 的脚本存储中。运行「微博清除绑定」可移除。
@@ -115,7 +115,7 @@
     save(v);
     note('已开启 3 分钟绑定窗口', '请打开本人的微博「我 → 签到 / 任务中心」。首个匹配的登录状态会替换原绑定。');
   }
-  // 只输出以内置文字和计数构成的结果。不要把服务端响应、URL 或系统异常写入日志。
+  // 日志只输出内置文字、计数和白名单状态字段，不输出原始响应或 URL。
   class Stop extends Error {
     constructor(reason, pause) { super(reason); this.pause = pause; }
   }
@@ -185,7 +185,7 @@
     const claim = !unsafe && !claimed && !block && !can.some(no) &&
       (ready || (done && !!action)) && Number(key) > 0 ? key : '';
     let view = null;
-    if (!done && !unsafe && !/观看|停留|[0-9]+\s*(?:秒|分钟)|视频|直播|广告|点赞|打榜|关注|转发|评论|邀请|下载|分享|答题|游戏|短剧/.test(label)) {
+    if (!done && !unsafe && !/签到|打卡|小组件|摸个鱼|观看|停留|[0-9]+\s*(?:秒|分钟)|视频|直播|广告|点赞|打榜|关注|转发|评论|邀请|下载|分享|答题|游戏|短剧/.test(label)) {
       if (code === 'hot_search' || /^(?:去|逛|看|访问|浏览|查看|逛逛|刷)?(?:微博)?热搜(?:榜)?$/.test(label))
         view = {id: '106003type=25&t=3&disable_hot=1&filter_type=realtimehot', name: '热搜'};
       else if (code === 'hot_weibo' || /^(?:去|看|访问|浏览|查看|刷)?热门微博$/.test(label))
@@ -206,11 +206,51 @@
         }
       }
     }
-    const kinds = [['浏览',/hot_search|hot_weibo|访问|浏览|热搜|渔场/], ['点赞',/act_like|点赞/],
+    const kinds = [['渔场签到',/渔场签到/], ['小组件',/小组件/], ['游戏',/摸个鱼|游乐园/],
+      ['浏览',/hot_search|hot_weibo|访问|浏览|热搜|渔场/], ['点赞',/act_like|点赞/],
       ['评论',/comment|评论/], ['转发',/repost|转发/], ['关注',/follow|关注/], ['答题',/daily_answer|答题/],
       ['视频',/shortplay|liveshow|视频|短剧|直播/], ['通知',/push|通知/], ['打卡',/daka|打卡/]];
     const category = kinds.find(k => k[1].test(code + ' ' + label));
     return {claim, key, done, claimed, ready, view, code, label, category: category ? category[0] : '其他'};
+  }
+
+  function taskDiagnostic(list, source) {
+    // 只保留固定字段。未知文本、任务名、链接、会话和用户标识均不保存。
+    const labels = ['答题挑战赛','限时点赞有礼','参与发博打卡','关注','转发微博','评论',
+      '看短剧','看直播','摸个鱼','添加任务桌面小组件','微博渔场签到','开启通知','看热搜'];
+    const fields = ['status','state','claimed','is_claimed','received','is_received','has_received',
+      'is_receive','can_claim','can_receive','claimable','canClaim','completed','is_finished','finished',
+      'button_text','btn_text','status_text','action_text','progress','current','total','count',
+      'finish_count','total_count','target_count'];
+    const words = ['已领取','已完成','未完成','待领取','领取','去领取','去完成','已失效',
+      '去答题','去点赞','去打卡','关注','转发','评论','看短剧','看直播','摸个鱼','去添加','去签到',
+      'claim','claimable','claimed','completed','finished','true','false'];
+    function scalar(x) {
+      if (typeof x === 'boolean') return String(x);
+      if ((typeof x === 'number' && Number.isInteger(x) && x >= 0 && x <= 10000) ||
+          (typeof x === 'string' && /^(?:\d{1,4}|\d{1,4}\/\d{1,4})$/.test(x))) return String(x);
+      if (typeof x === 'string' && words.includes(x)) return x;
+      return x === null ? 'null' : Array.isArray(x) ? '[数组]' : obj(x) ? '[对象]' : '[其他值省略]';
+    }
+    const lines = ['[微博任务诊断 v1.0.3]', '北京时间 ' + stamp() + '，来源 ' + source,
+      '日常任务 ' + list.length + ' 项；合作任务暂未处理。以下是接口状态快照，数字含义尚需核对。'];
+    list.forEach((t, i) => {
+      const row = taskInfo(t), name = labels.includes(row.label) ? row.label : row.category;
+      const flags = [];
+      for (const k of fields) if (Object.prototype.hasOwnProperty.call(t, k)) flags.push(k + '=' + scalar(t[k]));
+      if (Object.prototype.hasOwnProperty.call(t, 'button')) {
+        if (obj(t.button)) {
+          for (const k of ['text','title','status','state'])
+            if (Object.prototype.hasOwnProperty.call(t.button, k)) flags.push('button.' + k + '=' + scalar(t.button[k]));
+        } else flags.push('button=' + scalar(t.button));
+      }
+      const state = row.claimed ? '识别为已领取' : row.ready ? '识别为待领取' : row.done ? '识别为已完成' : '未识别到完成标记';
+      const action = row.claimed ? '无需领取' : row.claim ? '可尝试领奖' : row.view ? '可尝试浏览' : '未执行任务动作';
+      const hasId = !!(number(t.action_id) || number(t.actionId) || number(t.id));
+      lines.push((i + 1) + '. ' + name + ' | ' + state + ' | ' + action + '\n   ' +
+        (flags.join(', ') || '没有匹配的状态字段') + '; 数字任务编号=' + (hasId ? '有' : '无'));
+    });
+    return lines.join('\n');
   }
 
   // 每次发起请求前确认绑定未被清除、没有跨天、没有另一个执行实例接手。
@@ -276,12 +316,17 @@
     }
 
     const info = [];
-    let issue = '', phase = '登录检查';
+    let issue = '', phase = '登录检查', diagnosticUpdated = false;
     async function taskList() {
       const p = {v3revision: s.params.v3revision || '1'};
       if (s.params.aid) p.aid = s.params.aid;
       p.st = s.token;
-      return get(TASK, p);
+      const response = await get(TASK, p);
+      const list = getList(response);
+      v.diagnostic = list === null ? '[微博任务诊断 v1.0.3]\n北京时间 ' + stamp() + '，本轮未识别到日常任务列表' : taskDiagnostic(list, '任务列表');
+      diagnosticUpdated = true;
+      checkpoint();
+      return response;
     }
     async function tasks(sign) {
       phase = '任务列表';
@@ -296,7 +341,12 @@
         info.push('未读到任务列表' + (response[LOCAL] ? '（' + response[LOCAL] + '）' : '') + '，请在微博核对');
         return;
       }
-      if (fromSign) info.push('使用签到页附带的任务列表');
+      if (fromSign) {
+        v.diagnostic = taskDiagnostic(list, '签到页');
+        diagnosticUpdated = true;
+        checkpoint();
+        info.push('使用签到页附带的任务列表');
+      }
       if (!list.length) { info.push('当次任务列表为空'); return; }
 
       let rows = list.map(taskInfo);
@@ -369,6 +419,7 @@
       const names = Array.from(new Set(manual.map(x => x.category))).slice(0, 5).join('、');
       info.push('列表 ' + rows.length + ' 项' + (manual.length ?
         '，请在微博查看 ' + manual.length + ' 项（' + names + '）' : ''));
+      info.push('当前仅签到、尝试浏览及领奖；其他任务动作未实现');
     }
     try {
       const cfg = await get(CONFIG, {});
@@ -409,6 +460,7 @@
         delete v.owner; delete v.lock;
         save(v);
         note(title, info.join('\n'));
+        if (diagnosticUpdated) console.log(v.diagnostic);
       }
     }
   }
@@ -445,6 +497,10 @@
       return note('已清除本机绑定及记录', '不会退出微博 App。停用时请同时关闭两个模块。');
     }
     const v = read();
+    if (mode === 'diagnose') {
+      console.log(v.diagnostic || '[微博任务诊断 v1.0.3]\n尚无快照，请先运行「微博签到与任务」');
+      return;
+    }
     if (mode === 'panel-run') {
       // 进入策略组或自动刷新时只显示本机记录，点按刷新才发起签到。
       if (!isPanel || (typeof $trigger !== 'undefined' && $trigger === 'button')) await run(v);

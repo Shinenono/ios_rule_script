@@ -1,13 +1,15 @@
 #!name=微博 · 每日签到与积分
 #!desc=每天 08:15 签到，20:15 补查任务。在策略组页点「微博 · 手动签到」面板右上角刷新可立即执行。请先绑定微博。本模块不需要 HTTPS 解密。
 #!arguments=visit:1,claim:1
-#!arguments-desc=visit 为浏览任务，claim 为领取积分。1 开启，0 关闭。两项都关闭时只签到。
+#!arguments-desc=visit 为尝试浏览已支持的页面，claim 为领取已完成任务的积分。不包含自动发博、点赞、转发、关注、评论、计时观看或游戏任务。1 开启，0 关闭。两项都关闭时只签到。
 
 [Script]
-微博签到与任务 = type=cron,cronexp="15 8,20 * * *",wake-system=true,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.2,timeout=100,argument="run&visit={{{visit}}}&claim={{{claim}}}"
-微博查看状态 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.2,timeout=5,argument=status
-微博清除绑定 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.2,timeout=5,argument=clear
-微博面板执行 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.2,timeout=100,argument="panel-run&visit={{{visit}}}&claim={{{claim}}}"
+微博签到与任务 = type=cron,cronexp="15 8,20 * * *",wake-system=true,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.3,timeout=100,argument="run&visit={{{visit}}}&claim={{{claim}}}"
+微博查看状态 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.3,timeout=5,argument=status
+微博清除绑定 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.3,timeout=5,argument=clear
+微博面板执行 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.3,timeout=100,argument="panel-run&visit={{{visit}}}&claim={{{claim}}}"
+
+微博任务诊断 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.3,timeout=5,argument=diagnose
 
 [Panel]
 微博手动签到 = title="微博 · 手动签到",content="点右上角刷新按钮执行签到与任务",style=info,script-name=微博面板执行,update-interval=60
