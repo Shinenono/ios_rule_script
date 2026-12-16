@@ -1,4 +1,4 @@
-// 微博 · 每日签到与积分 | Surge iOS | 1.0.3
+// 微博 · 每日签到与积分 | Surge iOS | 1.1.0
 // 仅供本人已登录的单账号。配合微博签到模块使用，勿将 Cookie 写入文件。
 // 绑定时仅使用指定微博任务页的请求。定时执行只向 m.weibo.cn 发起 HTTPS 请求。
 // 登录资料与状态保存在 Surge 的脚本存储中。运行「微博清除绑定」可移除。
@@ -11,6 +11,13 @@
   const CLAIM = ROOT + '/ug/score/claim';
   const VIEW = '/api/container/getIndex';
   const CONFIG = '/api/config';
+  const DETAIL = '/statuses/show';
+  const ACTIONS = {
+    like: {path: '/api/attitudes/create', name: '点赞', codes: ['act_like'], labels: ['限时点赞有礼','点赞'], max: 1},
+    comment: {path: '/api/comments/create', name: '评论', codes: ['comment'], labels: ['评论'], max: 1},
+    repost: {path: '/api/statuses/repost', name: '转发', codes: ['repost'], labels: ['转发微博'], max: 2},
+    follow: {path: '/api/friendships/create', name: '关注', codes: ['follow'], labels: ['关注'], max: 2}
+  };
   const LOCAL = Symbol('localError');
   const KEY = 'weiboDailyLocalV1';
   const BIND = /^https:\/\/m\.weibo\.cn\/c\/checkin\/(?:getTask|ug\/v2\/signin\/signin)\/?(?:\?|$)/;
@@ -20,7 +27,7 @@
   let completion = {};
   const byTimer = typeof $cronexp !== 'undefined' && typeof $trigger === 'undefined';
   const intercepted = typeof $request !== 'undefined';
-  const options = {visit: input.includes('visit=1'), claim: input.includes('claim=1')};
+  const options = {visit: input.includes('visit=1'), claim: input.includes('claim=1'), actions: input.includes('actions=1')};
   const clock = () => new Date(Date.now() + 28800000).toISOString();
   const day = () => clock().slice(0, 10);
   const stamp = () => clock().slice(5, 16).replace('T', ' ');
@@ -72,6 +79,29 @@
     }
     return out;
   }
+  function actionPlan() {
+    const raw = field(input.join('&'), 'plan');
+    if (!raw || raw === '0') return {items: []};
+    try {
+      if (raw.length > 8000) throw Error('plan');
+      const p = JSON.parse(raw), items = [];
+      if (!obj(p) || Object.keys(p).some(k => !Object.prototype.hasOwnProperty.call(ACTIONS, k))) throw Error('plan');
+      for (const kind of ['follow','like','comment','repost'].filter(k => Object.prototype.hasOwnProperty.call(p, k))) {
+        const arr = p[kind];
+        if (!Array.isArray(arr) || arr.length > ACTIONS[kind].max) throw Error('plan');
+        for (const x of arr) {
+          if (!obj(x) || Object.keys(x).some(k => !['id','text'].includes(k)) ||
+              typeof x.id !== 'string' || !/^[1-9]\d{4,19}$/.test(x.id)) throw Error('plan');
+          const needsText = kind === 'comment' || kind === 'repost';
+          if (needsText && (typeof x.text !== 'string' || !x.text.trim() || x.text.length > 280)) throw Error('plan');
+          if (!needsText && x.text !== undefined) throw Error('plan');
+          if (needsText) encodeURIComponent(x.text); // 拒绝不完整的 Unicode 字符。
+          if (!items.some(y => y.kind === kind && y.id === x.id)) items.push({kind, id: x.id, text: needsText ? x.text : ''});
+        }
+      }
+      return {items};
+    } catch (_) { return {items: [], invalid: true}; }
+  }
   function bind() {
     if (!['bind', 'bind-once'].includes(mode) || !BIND.test($request.url) || $request.method !== 'GET') return;
     const v = read();
@@ -95,7 +125,7 @@
     // 开启临时模块可首次绑定。已有会话仅在手动开启重绑窗口后替换。
     save({session: {sub, token: validToken(token) ? token : '',
       agent: safeAgent(header(h, 'user-agent')), params: pickParams(raw)},
-      boundAt: stamp(), today: daily()});
+      boundAt: stamp(), today: daily(), actionHistory: obj(v.actionHistory) ? v.actionHistory : {}});
     note('登录状态已保存，尚未验证', '请关闭「微博 · 临时绑定」。已保存登录状态，定时运行结果请在微博核对。');
   }
   function status(v) {
@@ -122,6 +152,8 @@
   function checkServer(j) {
     if (!obj(j)) return;
     const msg = [j.msg, j.message, j.error, j.errmsg, j.data && j.data.msg, j.data && j.data.message].map(text).join(' ');
+    if (['20016','20017','10023'].includes(text(j.errno || j.error_code)))
+      throw new Stop('微博限制操作频率', true);
     if (/安全验证|账号异常|操作频繁|频繁操作|访问频次|验证码|风险验证|访问受限|风控|访问频繁|验证身份|人机验证|请求过于频繁|captcha/i.test(msg))
       throw new Stop('微博要求验证或限制访问', true);
     if (/未登录|未登陆|需要登[录陆]|重新登[录陆]|请先登[录陆]|登[录陆](?:状态|信息)?已?(?:失效|过期)|身份过期|not logged in|invalid (?:st|token)|(?:st|token) (?:invalid|expired)/i.test(msg))
@@ -179,6 +211,8 @@
       /(?:^|\s)(?:可领取|待领取|立即领取|领取|领奖|去领取|领取积分|领积分|领取奖励|claimable|claim)(?:\s|$)/i.test(buf));
     const done = claimed || ready || (!block && (yes(t.completed) || yes(t.is_finished) || yes(t.finished) ||
       yes(t.status) || /已完成|\bcompleted\b|\bfinished\b/i.test(buf)));
+    const todo = !done && ([t.status,t.completed,t.is_finished,t.finished].some(no) ||
+      /(?:^|\s)(?:未完成|去完成|去点赞|点赞|去评论|评论|去转发|转发|去关注|关注)(?:\s|$)/.test(buf));
     const action = number(t.action_id) || number(t.actionId);
     const key = action || (ready || claimed ? number(t.id) : '');
     const unsafe = /支付|购买|提现|兑换|转账|抽奖|开通|消费|捐赠|充值|绑定银行卡|下单|授权|贷款|借钱|投保|领券|分享得现金/.test(label + ' ' + buf);
@@ -211,7 +245,7 @@
       ['评论',/comment|评论/], ['转发',/repost|转发/], ['关注',/follow|关注/], ['答题',/daily_answer|答题/],
       ['视频',/shortplay|liveshow|视频|短剧|直播/], ['通知',/push|通知/], ['打卡',/daka|打卡/]];
     const category = kinds.find(k => k[1].test(code + ' ' + label));
-    return {claim, key, done, claimed, ready, view, code, label, category: category ? category[0] : '其他'};
+    return {claim, key, done, todo, claimed, ready, view, code, label, category: category ? category[0] : '其他'};
   }
 
   function taskDiagnostic(list, source) {
@@ -232,7 +266,7 @@
       if (typeof x === 'string' && words.includes(x)) return x;
       return x === null ? 'null' : Array.isArray(x) ? '[数组]' : obj(x) ? '[对象]' : '[其他值省略]';
     }
-    const lines = ['[微博任务诊断 v1.0.3]', '北京时间 ' + stamp() + '，来源 ' + source,
+    const lines = ['[微博任务诊断 v1.1.0]', '北京时间 ' + stamp() + '，来源 ' + source,
       '日常任务 ' + list.length + ' 项；合作任务暂未处理。以下是接口状态快照，数字含义尚需核对。'];
     list.forEach((t, i) => {
       const row = taskInfo(t), name = labels.includes(row.label) ? row.label : row.category;
@@ -245,7 +279,9 @@
         } else flags.push('button=' + scalar(t.button));
       }
       const state = row.claimed ? '识别为已领取' : row.ready ? '识别为待领取' : row.done ? '识别为已完成' : '未识别到完成标记';
-      const action = row.claimed ? '无需领取' : row.claim ? '可尝试领奖' : row.view ? '可尝试浏览' : '未执行任务动作';
+      const supported = Object.values(ACTIONS).some(a => a.codes.includes(row.code) || a.labels.includes(row.label));
+      const action = row.claimed ? '无需领取' : row.claim ? '可尝试领奖' : row.view ? '可尝试浏览' :
+        supported ? '支持配置互动' : '未执行任务动作';
       const hasId = !!(number(t.action_id) || number(t.actionId) || number(t.id));
       lines.push((i + 1) + '. ' + name + ' | ' + state + ' | ' + action + '\n   ' +
         (flags.join(', ') || '没有匹配的状态字段') + '; 数字任务编号=' + (hasId ? '有' : '无'));
@@ -277,10 +313,11 @@
       if (!active()) throw new Stop('绑定已变更', false);
       save(v);
     }
-    async function get(path, args) {
+    async function request(method, path, args, beforeSend) {
       if (!active()) throw new Stop('绑定已变更', false);
       if (day() !== d.date || Date.now() - started > 83000) throw new Stop('本轮到时，剩余项目待下次检查', false);
-      if (![CONFIG, SIGN, TASK, CLAIM, VIEW].includes(path)) throw new Stop('请求已阻止', false);
+      if (!(method === 'get' ? [CONFIG, SIGN, TASK, CLAIM, VIEW, DETAIL].includes(path) :
+          method === 'post' && Object.values(ACTIONS).some(x => x.path === path))) throw new Stop('请求已阻止', false);
       const q = Object.keys(args).map(k => encodeURIComponent(k) + '=' + encodeURIComponent(args[k])).join('&');
       const headers = {
         'Accept': 'application/json, text/plain, */*',
@@ -293,10 +330,18 @@
         headers['Cookie'] += '; XSRF-TOKEN=' + s.token;
         headers['X-XSRF-TOKEN'] = s.token;
       }
-      const req = {url: BASE + path + (q ? '?' + q : ''), headers, timeout: 6,
+      if (method === 'post') {
+        headers['Content-Type'] = 'application/x-www-form-urlencoded';
+        headers['Origin'] = BASE;
+        headers['Referer'] = BASE + (path === ACTIONS.repost.path ? '/compose/repost' :
+          path === ACTIONS.follow.path ? '/u/' + args.uid : '/detail/' + args.id);
+      }
+      const req = {url: BASE + path + (method === 'get' && q ? '?' + q : ''), headers, timeout: 6,
         'auto-redirect': false, 'auto-cookie': false, insecure: false};
+      if (method === 'post') req.body = q;
+      if (beforeSend) beforeSend();
       const r = await new Promise(resolve => {
-        $httpClient.get(req, (err, response, data) => {
+        $httpClient[method](req, (err, response, data) => {
           resolve({err: !!err, status: Number(response && response.status), body: data});
         });
       });
@@ -314,19 +359,89 @@
       checkServer(j);
       return j;
     }
+    const get = (path, args) => request('get', path, args);
 
     const info = [];
     let issue = '', phase = '登录检查', diagnosticUpdated = false;
+    const plan = actionPlan();
     async function taskList() {
       const p = {v3revision: s.params.v3revision || '1'};
       if (s.params.aid) p.aid = s.params.aid;
       p.st = s.token;
       const response = await get(TASK, p);
       const list = getList(response);
-      v.diagnostic = list === null ? '[微博任务诊断 v1.0.3]\n北京时间 ' + stamp() + '，本轮未识别到日常任务列表' : taskDiagnostic(list, '任务列表');
+      v.diagnostic = list === null ? '[微博任务诊断 v1.1.0]\n北京时间 ' + stamp() + '，本轮未识别到日常任务列表' : taskDiagnostic(list, '任务列表');
       diagnosticUpdated = true;
       checkpoint();
       return response;
+    }
+    async function interact(rows) {
+      if (!options.actions) return rows;
+      if (plan.invalid) { info.push('互动配置格式错误，本轮不执行互动'); return rows; }
+      if (!plan.items.length) { info.push('自动互动待配置，请填写指定微博、博主及文案'); return rows; }
+      const history = v.actionHistory = obj(v.actionHistory) ? v.actionHistory : {};
+      for (const item of plan.items) {
+        const spec = ACTIONS[item.kind];
+        const matches = r => spec.codes.includes(r.code) || spec.labels.includes(r.label);
+        const row = rows.find(matches);
+        if (!row || row.done) continue;
+        if (!row.todo) { info.push(spec.name + '任务状态不明，请查看任务诊断'); continue; }
+        const key = item.kind + ':' + item.id, record = history[key];
+        const permanent = item.kind === 'like' || item.kind === 'follow';
+        if (record && (record.date === day() || ['pending','uncertain'].includes(record.state) ||
+            permanent && ['accepted','existing'].includes(record.state))) {
+          info.push(spec.name + '目标已处理或待核对，跳过重复操作');
+          continue;
+        }
+        const used = Object.keys(history).filter(k => k.startsWith(item.kind + ':') && history[k].date === day()).length;
+        if (used >= spec.max) { info.push(spec.name + '已达今日配置上限'); continue; }
+        if (Object.keys(history).length >= 2000 && !record) {
+          info.push('本机互动记录已满，暂停新增互动'); break;
+        }
+        phase = spec.name + '任务';
+        if (item.kind === 'like') {
+          const detail = await get(DETAIL, {id: item.id});
+          const post = obj(detail.data) ? detail.data : {};
+          if (!success(detail) || text(post.idstr || post.mid || post.id) !== item.id) {
+            info.push('点赞目标未验证，本轮跳过'); continue;
+          }
+          if (yes(post.attitudes_status)) {
+            history[key] = {date: day(), state: 'existing'}; checkpoint();
+            info.push('指定微博已经点赞，请配置新的目标'); continue;
+          }
+          if (!post.user || !yes(post.user.following)) {
+            info.push('点赞任务要求关注博文，尚未确认已关注该作者'); continue;
+          }
+        }
+        const args = {st: s.token};
+        if (item.kind === 'follow') args.uid = item.id;
+        else { args.id = item.id; if (item.kind !== 'like') args.mid = item.id; }
+        if (item.kind === 'like') args.attitude = 'heart';
+        if (item.kind === 'comment' || item.kind === 'repost') args.content = item.text;
+        if (item.kind === 'repost') args.dualPost = '0';
+        // 发送前持久化。超时或进程被终止后不能自动重发公开内容。
+        const reply = await request('post', spec.path, args, () => {
+          history[key] = {date: day(), state: 'pending'};
+          checkpoint();
+        });
+        const accepted = success(reply);
+        const rejected = no(reply.ok) && !reply[LOCAL];
+        history[key].state = accepted ? 'accepted' : rejected ? 'rejected' : 'uncertain';
+        checkpoint();
+        info.push(spec.name + (accepted ? '接口已接受，正在复查任务' : rejected ? '未被接口接受，本轮不重试' : '结果待核对，不自动重发'));
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        phase = '复查' + spec.name + '进度';
+        const refreshed = getList(await taskList());
+        if (refreshed === null) {
+          info.push('任务进度无法复查，停止后续互动');
+          return []; // 不用旧状态继续互动或领奖。
+        }
+        rows = refreshed.map(taskInfo);
+        const confirmed = rows.find(matches);
+        info.push(spec.name + (confirmed && confirmed.done ? '任务已确认完成' : '任务尚未确认完成'));
+        if (!accepted) break;
+      }
+      return rows;
     }
     async function tasks(sign) {
       phase = '任务列表';
@@ -350,6 +465,7 @@
       if (!list.length) { info.push('当次任务列表为空'); return; }
 
       let rows = list.map(taskInfo);
+      rows = await interact(rows);
       const seen = new Set(d.views), visited = [];
       if (options.visit) {
         phase = '浏览任务';
@@ -419,7 +535,7 @@
       const names = Array.from(new Set(manual.map(x => x.category))).slice(0, 5).join('、');
       info.push('列表 ' + rows.length + ' 项' + (manual.length ?
         '，请在微博查看 ' + manual.length + ' 项（' + names + '）' : ''));
-      info.push('当前仅签到、尝试浏览及领奖；其他任务动作未实现');
+      info.push('发博打卡、答题、计时观看、游戏及合作任务尚未接入');
     }
     try {
       const cfg = await get(CONFIG, {});
@@ -441,7 +557,7 @@
         if (!d.signed) info.push('签到未确认' + (sign[LOCAL] ? '（' + sign[LOCAL] + '）' : '') + '，请在微博核对');
         checkpoint();
       }
-      if (options.visit || options.claim) await tasks(sign);
+      if (options.visit || options.claim || options.actions) await tasks(sign);
       else info.push('仅签到模式');
     } catch (e) {
       if (!active()) return;
@@ -497,8 +613,15 @@
       return note('已清除本机绑定及记录', '不会退出微博 App。停用时请同时关闭两个模块。');
     }
     const v = read();
+    if (mode === 'plan') {
+      const p = actionPlan();
+      if (p.invalid) return note('互动配置格式错误', '请检查模块 plan 参数，尚未发送互动请求。');
+      const counts = Object.keys(ACTIONS).map(k => ACTIONS[k].name + ' ' + p.items.filter(x => x.kind === k).length + ' 项');
+      return note(options.actions ? '自动互动已开启' : '自动互动已关闭',
+        counts.join('，') + (p.items.length ? '\n仅对配置对象执行，任务完成后停止该类操作。' : '\n尚未配置互动对象和文案。'));
+    }
     if (mode === 'diagnose') {
-      console.log(v.diagnostic || '[微博任务诊断 v1.0.3]\n尚无快照，请先运行「微博签到与任务」');
+      console.log(v.diagnostic || '[微博任务诊断 v1.1.0]\n尚无快照，请先运行「微博签到与任务」');
       return;
     }
     if (mode === 'panel-run') {
