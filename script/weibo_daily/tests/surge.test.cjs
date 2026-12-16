@@ -31,7 +31,7 @@ const awarded={...hot,status:1,button_text:"已领取"};
 const content={ok:1,data:{cards:[{}]}};
 const gain={ok:1,data:{score:7}};
 const sim=()=>{
- const db=new Map(), out=[], urls=[], requests=[];
+ const db=new Map(), out=[], urls=[], requests=[], panels=[];
  let now=Date.parse('2026-12-16T00:15:00Z');
  const move=seconds=>{now+=seconds*1000};
  const state=()=>JSON.parse(db.get(KEY)||"{}");
@@ -59,17 +59,19 @@ const sim=()=>{
    opts.$done=r=>{done++;result=r;signal()};
    const timer=setTimeout(()=>signal(),2000);
    try{code.runInNewContext(opts,{timeout:1000});await finished;await new Promise(r=>setImmediate(r));} finally{clearTimeout(timer)}
-   assert.equal(done,1);assert.equal(JSON.stringify(result),'{}');assert.deepEqual(errors,[]);assert.equal(input.length,0,'missing requests');
-   assert.doesNotMatch(out.join('\n')+' '+messages.join(' '),/SHOULD_NOT_SHOW|local_TEST_session|TESTaid|onlyInWebRequest|oldKey|https:\/\/|XSRF-TOKEN/);
+   assert.equal(done,1);
+   if(arg.startsWith('panel-run')) {assert.equal(result.title,'微博 · 手动签到');assert.equal(typeof result.content,'string');panels.push(result);}
+   else assert.equal(JSON.stringify(result),'{}');assert.deepEqual(errors,[]);assert.equal(input.length,0,'missing requests');
+   assert.doesNotMatch(out.join('\n')+' '+messages.join(' ')+' '+JSON.stringify(result),/SHOULD_NOT_SHOW|local_TEST_session|TESTaid|onlyInWebRequest|oldKey|https:\/\/|XSRF-TOKEN/);
    return messages.join('\n');
  }
  async function bind(){await fire('arm');await fire('bind',[],{$request:req});assert.equal(state().session.sub,session)}
- return {db,out,urls,requests,move,fire,state,bind};
+ return {db,out,urls,requests,panels,move,fire,state,bind};
 };
 test('模块语法、脚本路径和绑定范围',()=>{
  for(const src of [daily,binder]) {
    const defs=src.split('\n').filter(l=>l.includes('type='));
-   assert.ok(defs.length>=2);for(const line of defs)assert.equal(line.match(/script-path=([^,]+)/)[1], "https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.1");
+   assert.ok(defs.length>=2);for(const line of defs)assert.equal(line.match(/script-path=([^,]+)/)[1], "https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.2");
  }
  assert.ok(reg.test(req.url));assert.ok(reg.test(base+list));assert.ok(!reg.test(base+list+'Other'));
  assert.ok(!reg.test(base+'/login'));assert.ok(!reg.test('https://m.weibo.cn.evil.invalid'+list));
@@ -200,4 +202,42 @@ test('自动绑定仅匹配指定请求，匿名请求不创建会话',async()=>
   await x.fire('bind-once',[],{$request:wrong});assert.ok(!x.state().session);
  }
  await x.fire('bind-once',[],{$request:req});assert.equal(x.state().session.sub,session);
+});
+
+const panelRun='panel-run&visit=1&claim=1';
+const panelContext=trigger=>({$input:{purpose:'panel',position:'policy-selection',panelName:'微博手动签到'},$trigger:trigger});
+test('面板引用正确并传入模块功能选项',()=>{
+ assert.match(daily,/script-name=微博面板执行/);
+ assert.match(daily,/微博面板执行 = type=generic,.*timeout=100,argument="panel-run&visit=\{\{\{visit\}\}\}&claim=\{\{\{claim\}\}\}"/);
+});
+test('自动刷新和首次显示面板不联网、不签到、不弹通知',async()=>{
+ const x=sim();await x.bind();const before=x.db.get(KEY);
+ assert.equal(await x.fire(panelRun,[],panelContext('auto-interval')),'');
+ assert.equal(await x.fire(panelRun,[],panelContext(undefined)),'');
+ assert.equal(x.db.get(KEY),before);assert.equal(x.urls.length,0);
+ assert.match(x.panels.at(-1).content,/点右上角刷新/);
+});
+test('点击刷新执行签到、浏览及领奖，面板显示实际结果',async()=>{
+ const x=sim();await x.bind();
+ await x.fire(panelRun,[conf,signed,tasks(hot),content,tasks(award),gain],panelContext('button'));
+ assert.deepEqual(x.urls,[config,endpoint,list,view,list,claim]);
+ assert.match(x.panels.at(-1).content,/领取成功 1 项/);assert.match(x.panels.at(-1).content,/连续 19 天/);
+ assert.equal(x.panels.at(-1).style,'good');
+ await x.fire(panelRun,[conf,tasks(award)],panelContext('button'));
+ assert.equal(x.urls.filter(p=>p===endpoint).length,1);
+});
+test('未绑定面板提示绑定，点击也不发送请求',async()=>{
+ const x=sim();await x.fire(panelRun,[],panelContext('button'));
+ assert.match(x.panels.at(-1).content,/尚未绑定/);assert.equal(x.urls.length,0);
+});
+test('模糊签到结果及风控在面板显示，暂停后不再请求',async()=>{
+ const x=sim();await x.bind();
+ await x.fire('panel-run&visit=0&claim=0',[conf,{ok:1,data:{}}],panelContext('button'));
+ assert.match(x.panels.at(-1).content,/未确认/);assert.equal(x.panels.at(-1).style,'alert');
+ await x.fire(panelRun,[{http:429}],panelContext('button'));assert.equal(x.panels.at(-1).style,'alert');
+ await x.fire(panelRun,[],panelContext('button'));assert.match(x.panels.at(-1).content,/重新绑定/);
+});
+test('面板执行遇到损坏存储会返回错误面板，完成回调只执行一次',async()=>{
+ const x=sim();x.db.set(KEY,'not-json');await x.fire(panelRun,[],panelContext('button'));
+ assert.equal(x.panels.at(-1).style,'error');assert.equal(x.urls.length,0);
 });

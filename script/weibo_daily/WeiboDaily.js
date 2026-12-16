@@ -1,4 +1,4 @@
-// 微博 · 每日签到与积分 | Surge iOS | 1.0.1
+// 微博 · 每日签到与积分 | Surge iOS | 1.0.2
 // 仅供本人已登录的单账号。配合微博签到模块使用，勿将 Cookie 写入文件。
 // 绑定时仅使用指定微博任务页的请求。定时执行只向 m.weibo.cn 发起 HTTPS 请求。
 // 登录资料与状态保存在 Surge 的脚本存储中。运行「微博清除绑定」可移除。
@@ -16,6 +16,8 @@
   const BIND = /^https:\/\/m\.weibo\.cn\/c\/checkin\/(?:getTask|ug\/v2\/signin\/signin)\/?(?:\?|$)/;
   const input = typeof $argument === 'string' ? $argument.split('&') : [];
   const mode = input[0];
+  const isPanel = typeof $input !== 'undefined' && $input && $input.purpose === 'panel';
+  let completion = {};
   const byTimer = typeof $cronexp !== 'undefined' && typeof $trigger === 'undefined';
   const intercepted = typeof $request !== 'undefined';
   const options = {visit: input.includes('visit=1'), claim: input.includes('claim=1')};
@@ -411,6 +413,29 @@
     }
   }
 
+  function panelResult(v) {
+    const lines = ['点右上角刷新按钮执行签到与任务'];
+    let style = 'info';
+    if (!v.session) {
+      lines.push('尚未绑定，请启用临时绑定模块并打开微博任务中心');
+    } else if (v.lock > Date.now()) {
+      lines.push('正在执行，请稍候');
+    } else if (v.until > Date.now()) {
+      lines.push('正在等待重新绑定，请先打开微博任务中心');
+    } else if (v.paused) {
+      lines.push(v.paused + '，请在微博确认后重新绑定');
+      style = 'alert';
+    }
+    if (v.last) {
+      lines.push('最近记录（北京时间）' + String(v.last));
+      if (style === 'info' && !(v.lock > Date.now()) && !(v.until > Date.now())) {
+        style = /未完成|未确认|待核对/.test(v.last) ? 'alert' :
+          v.today && v.today.date === day() && v.today.signed ? 'good' : 'info';
+      }
+    }
+    return {title: '微博 · 手动签到', content: lines.join('\n'), style};
+  }
+
   async function main() {
     if (intercepted) return bind();
     if (mode === 'clear') {
@@ -420,12 +445,20 @@
       return note('已清除本机绑定及记录', '不会退出微博 App。停用时请同时关闭两个模块。');
     }
     const v = read();
+    if (mode === 'panel-run') {
+      // 进入策略组或自动刷新时只显示本机记录，点按刷新才发起签到。
+      if (!isPanel || (typeof $trigger !== 'undefined' && $trigger === 'button')) await run(v);
+      completion = panelResult(read());
+      return;
+    }
     if (mode === 'arm') return arm(v);
     if (mode === 'run') return run(v);
     if (['bind', 'bind-once'].includes(mode)) return note('请打开微博任务中心', '此脚本由微博页面请求触发，无须手动执行。');
     return status(v);
   }
   main().catch(() => {
+    if (mode === 'panel-run') completion = {title: '微博 · 手动签到',
+      content: '操作未完成，请检查脚本存储和配置', style: 'error'};
     note('操作未完成', '请检查 Surge 脚本存储和配置。必要时运行「微博清除绑定」后再绑定。');
-  }).finally(() => $done({}));
+  }).finally(() => $done(completion));
 })();
