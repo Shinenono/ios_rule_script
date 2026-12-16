@@ -1,4 +1,4 @@
-// 微博 · 每日签到与积分 | Surge iOS | 1.0.0
+// 微博 · 每日签到与积分 | Surge iOS | 1.0.1
 // 仅供本人已登录的单账号。配合微博签到模块使用，勿将 Cookie 写入文件。
 // 绑定时仅使用指定微博任务页的请求。定时执行只向 m.weibo.cn 发起 HTTPS 请求。
 // 登录资料与状态保存在 Surge 的脚本存储中。运行「微博清除绑定」可移除。
@@ -71,10 +71,12 @@
     return out;
   }
   function bind() {
-    if (mode !== 'bind' || !BIND.test($request.url) || $request.method !== 'GET') return;
+    if (!['bind', 'bind-once'].includes(mode) || !BIND.test($request.url) || $request.method !== 'GET') return;
     const v = read();
     const remaining = v.until - Date.now();
-    if (!(remaining > 0 && remaining <= 180000) || v.lock > Date.now()) return;
+    const armed = remaining > 0 && remaining <= 180000;
+    const firstBinding = mode === 'bind-once' && !v.session;
+    if (!(armed || firstBinding) || v.lock > Date.now()) return;
     const h = $request.headers;
     const line = header(h, 'cookie');
     const sub = cookie(line, 'SUB');
@@ -88,11 +90,11 @@
       }
       return;
     }
-    // 首个有效请求即关闭绑定窗口，不追踪后续打开页面的账号。
+    // 开启临时模块可首次绑定。已有会话仅在手动开启重绑窗口后替换。
     save({session: {sub, token: validToken(token) ? token : '',
       agent: safeAgent(header(h, 'user-agent')), params: pickParams(raw)},
       boundAt: stamp(), today: daily()});
-    note('登录状态已保存，尚未验证', '请关闭「微博 · 临时绑定」，长按运行「微博签到与任务」验证。');
+    note('登录状态已保存，尚未验证', '请关闭「微博 · 临时绑定」。已保存登录状态，定时运行结果请在微博核对。');
   }
   function status(v) {
     const lines = [];
@@ -101,7 +103,7 @@
     if (v.lock > Date.now()) lines.push('正在执行');
     if (v.paused) lines.push(v.paused + '，请到微博确认后重新绑定');
     if (v.last) lines.push(v.last);
-    if (!lines.length) lines.push('启用临时绑定模块，长按运行「微博开始绑定」。');
+    if (!lines.length) lines.push('启用新版临时绑定模块，再打开微博任务中心即可首次绑定。');
     note(v.session ? '已保存登录状态' : '尚未绑定', lines.join('\n'));
   }
   function arm(v) {
@@ -420,7 +422,7 @@
     const v = read();
     if (mode === 'arm') return arm(v);
     if (mode === 'run') return run(v);
-    if (mode === 'bind') return note('请运行「微博开始绑定」', '请勿手动执行请求匹配脚本。');
+    if (['bind', 'bind-once'].includes(mode)) return note('请打开微博任务中心', '此脚本由微博页面请求触发，无须手动执行。');
     return status(v);
   }
   main().catch(() => {

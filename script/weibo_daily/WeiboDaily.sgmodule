@@ -4,6 +4,6 @@
 #!arguments-desc=visit 为浏览任务，claim 为领取积分。1 开启，0 关闭。两项都关闭时只签到。
 
 [Script]
-微博签到与任务 = type=cron,cronexp="15 8,20 * * *",wake-system=true,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js,timeout=100,argument="run&visit={{{visit}}}&claim={{{claim}}}"
-微博查看状态 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js,timeout=5,argument=status
-微博清除绑定 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js,timeout=5,argument=clear
+微博签到与任务 = type=cron,cronexp="15 8,20 * * *",wake-system=true,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.1,timeout=100,argument="run&visit={{{visit}}}&claim={{{claim}}}"
+微博查看状态 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.1,timeout=5,argument=status
+微博清除绑定 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.1,timeout=5,argument=clear

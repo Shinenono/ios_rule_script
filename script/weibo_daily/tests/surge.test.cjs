@@ -69,7 +69,7 @@ const sim=()=>{
 test('模块语法、脚本路径和绑定范围',()=>{
  for(const src of [daily,binder]) {
    const defs=src.split('\n').filter(l=>l.includes('type='));
-   assert.ok(defs.length>=2);for(const line of defs)assert.equal(line.match(/script-path=([^,]+)/)[1], "https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js");
+   assert.ok(defs.length>=2);for(const line of defs)assert.equal(line.match(/script-path=([^,]+)/)[1], "https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.0.1");
  }
  assert.ok(reg.test(req.url));assert.ok(reg.test(base+list));assert.ok(!reg.test(base+list+'Other'));
  assert.ok(!reg.test(base+'/login'));assert.ok(!reg.test('https://m.weibo.cn.evil.invalid'+list));
@@ -170,4 +170,34 @@ test('并发执行和清除时不继续提交或恢复旧会话',async()=>{
  const x=sim();await x.bind();let send;const pending=x.fire(run,[next=>{send=next}]);
  assert.match(await x.fire(run),/正在执行/);await x.fire('clear');send(conf);await pending;
  assert.equal(x.db.size,0);assert.deepEqual(x.urls,[config]);
+});
+
+test('新版模块使用首次自动绑定，无须手动运行',async()=>{
+ assert.match(binder,/argument=bind-once/);
+ const x=sim();await x.fire('bind-once',[],{$request:req});
+ assert.equal(x.state().session.sub,session);assert.equal(x.urls.length,0);
+ await x.fire(only,[conf,signed]);assert.match(x.state().today.signed,/已签到/);
+});
+test('自动绑定不覆盖已有账号、过期窗口也不会覆盖',async()=>{
+ const x=sim();await x.bind();const before=x.db.get(KEY);
+ const other={...req,headers:{Cookie:'SUB=another-session-123'}};
+ await x.fire('bind-once',[],{$request:other});assert.equal(x.db.get(KEY),before);
+ await x.fire('arm');x.move(181);await x.fire('bind-once',[],{$request:other});
+ assert.equal(x.state().session.sub,session);
+});
+test('手动开启窗口后仍能重绑，保存一次即结束',async()=>{
+ const x=sim();await x.bind();await x.fire('arm');
+ const other={...req,headers:{Cookie:'SUB=another-session-123'}};
+ await x.fire('bind-once',[],{$request:other});
+ assert.equal(x.state().session.sub,'another-session-123');
+ await x.fire('bind-once',[],{$request:req});
+ assert.equal(x.state().session.sub,'another-session-123');
+});
+test('自动绑定仅匹配指定请求，匿名请求不创建会话',async()=>{
+ const x=sim();
+ for(const wrong of [{...req,method:'POST'},{...req,url:'https://example.invalid/abcd'},
+ {...req,url:base+list+'123'},{...req,headers:{Cookie:'SUB=bad'}},{...req,headers:{}}]){
+  await x.fire('bind-once',[],{$request:wrong});assert.ok(!x.state().session);
+ }
+ await x.fire('bind-once',[],{$request:req});assert.equal(x.state().session.sub,session);
 });
