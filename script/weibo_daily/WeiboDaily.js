@@ -1,4 +1,4 @@
-// 微博 · 每日签到与积分 | Surge iOS | 1.1.0
+// 微博 · 每日签到与积分 | Surge iOS | 1.1.1
 // 仅供本人已登录的单账号。配合微博签到模块使用，勿将 Cookie 写入文件。
 // 绑定时仅使用指定微博任务页的请求。定时执行只向 m.weibo.cn 发起 HTTPS 请求。
 // 登录资料与状态保存在 Surge 的脚本存储中。运行「微博清除绑定」可移除。
@@ -203,7 +203,9 @@
     const button = obj(t.button) ? t.button : {};
     const buf = [t.button_text, t.btn_text, t.button, t.status_text, t.status, button.text, button.title, t.action_text]
       .map(text).join(' ').trim();
-    const claimed = [t.claimed,t.is_claimed,t.received,t.is_received,t.has_received,t.is_receive]
+    // getTask 日常列表：任务页与本机诊断对照确认 status=3 为已领取。
+    // 未确认的其他数值不据此推断为可领取。
+    const claimed = (t.status === 3 || t.status === '3') || [t.claimed,t.is_claimed,t.received,t.is_received,t.has_received,t.is_receive]
       .some(yes) || /已领取|已领过|已发放|已到账|已兑换|\bclaimed\b/i.test(buf);
     const block = /去完成|未完成|不可领取|暂不可领|已失效|已过期|明日再来/.test(buf);
     const can = [t.can_claim, t.can_receive, t.claimable, t.canClaim];
@@ -266,7 +268,7 @@
       if (typeof x === 'string' && words.includes(x)) return x;
       return x === null ? 'null' : Array.isArray(x) ? '[数组]' : obj(x) ? '[对象]' : '[其他值省略]';
     }
-    const lines = ['[微博任务诊断 v1.1.0]', '北京时间 ' + stamp() + '，来源 ' + source,
+    const lines = ['[微博任务诊断 v1.1.1]', '北京时间 ' + stamp() + '，来源 ' + source,
       '日常任务 ' + list.length + ' 项；合作任务暂未处理。以下是接口状态快照，数字含义尚需核对。'];
     list.forEach((t, i) => {
       const row = taskInfo(t), name = labels.includes(row.label) ? row.label : row.category;
@@ -370,7 +372,7 @@
       p.st = s.token;
       const response = await get(TASK, p);
       const list = getList(response);
-      v.diagnostic = list === null ? '[微博任务诊断 v1.1.0]\n北京时间 ' + stamp() + '，本轮未识别到日常任务列表' : taskDiagnostic(list, '任务列表');
+      v.diagnostic = list === null ? '[微博任务诊断 v1.1.1]\n北京时间 ' + stamp() + '，本轮未识别到日常任务列表' : taskDiagnostic(list, '任务列表');
       diagnosticUpdated = true;
       checkpoint();
       return response;
@@ -532,8 +534,9 @@
       } else if (options.claim) info.push('没有识别到新的可领积分');
       if (extra) info.push('另有 ' + extra + ' 项待下次检查');
       const manual = rows.filter(x => !x.done || (x.ready && !x.claimed && (!x.claim || !options.claim)));
+      const receivedCount = rows.filter(x => x.claimed).length;
       const names = Array.from(new Set(manual.map(x => x.category))).slice(0, 5).join('、');
-      info.push('列表 ' + rows.length + ' 项' + (manual.length ?
+      info.push('列表 ' + rows.length + ' 项' + (receivedCount ? '，已领取 ' + receivedCount + ' 项' : '') + (manual.length ?
         '，请在微博查看 ' + manual.length + ' 项（' + names + '）' : ''));
       info.push('发博打卡、答题、计时观看、游戏及合作任务尚未接入');
     }
@@ -621,7 +624,7 @@
         counts.join('，') + (p.items.length ? '\n仅对配置对象执行，任务完成后停止该类操作。' : '\n尚未配置互动对象和文案。'));
     }
     if (mode === 'diagnose') {
-      console.log(v.diagnostic || '[微博任务诊断 v1.1.0]\n尚无快照，请先运行「微博签到与任务」');
+      console.log(v.diagnostic || '[微博任务诊断 v1.1.1]\n尚无快照，请先运行「微博签到与任务」');
       return;
     }
     if (mode === 'panel-run') {

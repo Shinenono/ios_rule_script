@@ -72,7 +72,7 @@ const sim=()=>{
 test('模块语法、脚本路径和绑定范围',()=>{
  for(const src of [daily,binder]) {
    const defs=src.split('\n').filter(l=>l.includes('type='));
-   assert.ok(defs.length>=2);for(const line of defs)assert.equal(line.match(/script-path=([^,]+)/)[1], "https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.1.0");
+   assert.ok(defs.length>=2);for(const line of defs)assert.equal(line.match(/script-path=([^,]+)/)[1], "https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js?v=1.1.1");
  }
  assert.ok(reg.test(req.url));assert.ok(reg.test(base+list));assert.ok(!reg.test(base+list+'Other'));
  assert.ok(!reg.test(base+'/login'));assert.ok(!reg.test('https://m.weibo.cn.evil.invalid'+list));
@@ -249,7 +249,7 @@ test('诊断只保留固定任务名称和白名单状态，不泄露任务内�
   progress:'1/1',action_id:123456789,uid:secret,cookie:secret,url:secret,description:secret};
  await x.fire(run,[conf,signed,tasks(row,{name:'开启通知',button_text:'已领取'})]);
  const report=x.state().diagnostic;
- assert.match(report,/微博任务诊断 v1.1.0/);assert.match(report,/status=2/);
+ assert.match(report,/微博任务诊断 v1.1.1/);assert.match(report,/status=2/);
  assert.match(report,/button.title=已领取/);assert.match(report,/progress=1\/1/);
  assert.match(report,/开启通知 \| 识别为已领取/);assert.doesNotMatch(report,/SHOULD_NOT_SHOW|123456789|uid|cookie/);
  assert.ok(x.out.includes(report));
@@ -400,4 +400,22 @@ test('未知完成状态不触发公开互动，必须先识别未完成状态',
  await x.fire(actionRun(commentPlan),[conf,tasks({...commentTask,status:undefined,button_text:'评论'}),
   accepted,tasks(ready(commentTask)),gain]);
  assert.equal(x.posts.length,1);
+});
+test('实际诊断的 status=3 对应已领取，13 项中只提示 11 项待查看',async()=>{
+ const x=sim();await x.bind();
+ const names=['答题挑战赛','限时点赞有礼','参与发博打卡','关注','转发微博','评论',
+  '看短剧','看直播','摸个鱼','添加任务桌面小组件','微博渔场签到','开启通知','看热搜'];
+ const rows=names.map((name,i)=>({name,status:i<11?0:3,id:i+1}));
+ const r=await x.fire(run+'&actions=1&plan=0',[conf,signed,tasks(...rows)]);
+ assert.match(r,/列表 13 项，已领取 2 项，请在微博查看 11 项/);
+ assert.deepEqual(x.urls,[config,endpoint,list]);
+ assert.match(x.state().diagnostic,/开启通知 \| 识别为已领取 \| 无需领取/);
+ assert.match(x.state().diagnostic,/看热搜 \| 识别为已领取 \| 无需领取/);
+ assert.doesNotMatch(x.state().diagnostic,/可尝试浏览/);
+});
+test('字符串状态 3 同样跳过公开互动和重复领奖',async()=>{
+ const x=sim();await x.bind();
+ const r=await x.fire(actionRun(commentPlan),[conf,signed,tasks({...commentTask,status:'3'})]);
+ assert.equal(x.posts.length,0);assert.deepEqual(x.urls,[config,endpoint,list]);
+ assert.match(r,/已领取 1 项/);assert.doesNotMatch(r,/请在微博查看/);
 });
