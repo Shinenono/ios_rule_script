@@ -1,0 +1,9 @@
+#!name=微博 · 每日签到与积分
+#!desc=每天 08:15 签到，20:15 补查任务。请先用「微博 · 临时绑定」绑定自己的账号。本模块不需要 HTTPS 解密。
+#!arguments=visit:1,claim:1
+#!arguments-desc=visit 为浏览任务，claim 为领取积分。1 开启，0 关闭。两项都关闭时只签到。
+
+[Script]
+微博签到与任务 = type=cron,cronexp="15 8,20 * * *",wake-system=true,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js,timeout=100,argument="run&visit={{{visit}}}&claim={{{claim}}}"
+微博查看状态 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js,timeout=5,argument=status
+微博清除绑定 = type=generic,script-path=https://raw.githubusercontent.com/Shinenono/ios_rule_script/master/script/weibo_daily/WeiboDaily.js,timeout=5,argument=clear
